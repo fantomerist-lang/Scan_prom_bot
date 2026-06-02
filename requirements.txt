@@ -1,0 +1,3 @@
+python-telegram-bot==21.10
+reportlab==4.4.9
+
