@@ -288,12 +288,20 @@ def _parse_apollo(page_html: str) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-def _seller_site_from_marketplace_product(page_html: str, source_url: str) -> str:
+def _marketplace_product_id(source_url: str) -> str:
+    parts = urllib.parse.urlsplit(source_url)
+    product_id_match = SIMPLE_PRODUCT_PATH_RE.search(parts.path)
+    if product_id_match:
+        return product_id_match.group(1)
+    query_product_id = urllib.parse.parse_qs(parts.query).get("p", [""])[0]
+    return query_product_id if query_product_id.isdigit() else ""
+
+
+def _seller_site_from_marketplace_page(page_html: str, source_url: str) -> str:
     state = _parse_apollo(page_html)
     if not state:
-        raise ScanError("Не удалось определить сайт продавца из карточки Prom.ua.")
-    product_id_match = SIMPLE_PRODUCT_PATH_RE.search(urllib.parse.urlsplit(source_url).path)
-    product_id = product_id_match.group(1) if product_id_match else ""
+        raise ScanError("Не удалось определить сайт продавца со страницы Prom.ua.")
+    product_id = _marketplace_product_id(source_url)
     candidates: list[str] = []
     for item in _walk(state):
         if not isinstance(item, dict):
@@ -311,7 +319,7 @@ def _seller_site_from_marketplace_product(page_html: str, source_url: str) -> st
             if isinstance(company, dict) and company.get("webSiteUrl"):
                 candidates.append(str(company["webSiteUrl"]))
     if not candidates:
-        raise ScanError("У карточки Prom.ua не найден публичный сайт продавца.")
+        raise ScanError("На странице Prom.ua не найден публичный сайт продавца.")
     return candidates[0]
 
 
@@ -332,15 +340,10 @@ class SellerScanner:
     def _first_catalog_page(self, source_url: str) -> FetchResponse:
         safe_source = validate_public_url(source_url)
         host = (urllib.parse.urlsplit(safe_source).hostname or "").lower()
-        source_path = urllib.parse.urlsplit(safe_source).path
         if host in {"prom.ua", "www.prom.ua"}:
-            if not SIMPLE_PRODUCT_PATH_RE.search(source_path):
-                raise ScanError(
-                    "Для ссылки prom.ua отправьте карточку товара продавца или ссылку на его витрину."
-                )
-            product_page = self.fetcher.fetch(safe_source)
-            safe_source = _seller_site_from_marketplace_product(
-                product_page.html, product_page.url
+            marketplace_page = self.fetcher.fetch(safe_source)
+            safe_source = _seller_site_from_marketplace_page(
+                marketplace_page.html, marketplace_page.url
             )
 
         catalog_page = self.fetcher.fetch(catalog_url_for_store(safe_source))
@@ -413,4 +416,3 @@ class SellerScanner:
             stopped_reason=stopped_reason,
             scanned_at=datetime.now(ZoneInfo("Europe/Kyiv")),
         )
-
